@@ -16,6 +16,7 @@ if [ ! -d "$W/mesa" ]; then rm -rf "$W/mesa.new"; git init -q "$W/mesa.new"; get
   [ ! -f "$H/xclipse.patch" ] || patch -s -p1 -d "$W/mesa.new" < "$H/xclipse.patch"; mv "$W/mesa.new" "$W/mesa"; fi
 quiet() { L=$W/$1.log; shift; "$@" > "$L" 2>&1 || { grep -E 'error|ERROR|FAILED|undefined' "$L" | head -40; tail -25 "$L"; exit 1; }; }
 PKG=pkg-config; PKGDIR=$W/drm/lib/pkgconfig; . "$R/drivers/mesa/cross.sh"
+sed -i "s/,'-DVK_USE_PLATFORM_OHOS'//g" "$W/cross.ini"
 clang -target aarch64-linux-musl -O2 -fPIC -ffreestanding -c "$R/drivers/mali/libc.c" -o "$W/lib/libc_more.o"; "$W/bin/gnuar" csr "$W/lib/libcxxshim.a" "$W/lib/cxx.o" "$W/lib/libc_more.o"
 # libdrm with radv-xclipse's two patches for Samsung's sgpu kernel driver (MMR cache + handle table)
 if [ ! -f "$PKGDIR/libdrm_amdgpu.pc" ]; then rm -rf "$W/libdrm" "$W/drmout"; git clone -q --depth 1 -b $DRM https://gitlab.freedesktop.org/mesa/libdrm.git "$W/libdrm"
