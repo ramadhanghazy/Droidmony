@@ -2,7 +2,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [main, exynos-xclipse]
     paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**"]
   pull_request: # always, because main waits for these checks; where only texts have changed the app is left out
   workflow_dispatch:
@@ -60,10 +60,11 @@ jobs:
       - uses: ./.github/actions/parts
         with:
           cache: ${{ inputs.cache }}
+          skip_mali: "yes"
       - name: App and tests
         id: app
         run: |
-          sh build.sh
+          SKIP_MALI=1 VARIANT=debug sh build.sh
           echo "sha256=$(sha256sum build/droidmony.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Licences of the libraries
         run: sh tools/licenses.sh
@@ -90,5 +91,6 @@ jobs:
             build/mesa/*.log
             build/mali/*.log
             build/mali-kirin/*.log
+            build/xclipse/*.log
           retention-days: 7
           if-no-files-found: ignore

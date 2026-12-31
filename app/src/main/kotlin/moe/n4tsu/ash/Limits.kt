@@ -44,8 +44,16 @@ object Limits {
 
     /** What Android calls the processor; Huawei's HarmonyOS 4.2 leaves SOC_MODEL unknown and names it in HARDWARE (kirin990, kirin9000). */
     val chip: String = listOf(Build.SOC_MANUFACTURER.replace("QTI", "Qualcomm"), Build.SOC_MODEL).filter { it.isNotBlank() && it != Build.UNKNOWN }.joinToString(" ").ifEmpty { listOf(Build.HARDWARE, Build.BOARD).firstOrNull { it.isNotBlank() && it != Build.UNKNOWN } ?: "" }
-    /** An Adreno or a Mali can draw it: the driver of the first is /dev/kgsl-3d0, of the second /dev/mali0. */
-    val gpu = java.io.File("/dev/mali0").exists() || Build.SOC_MANUFACTURER.let { it.equals("QTI", true) || it.equals("Qualcomm", true) } || java.io.File("/dev/kgsl-3d0").exists()
+    /** An Adreno, Mali, or Samsung Xclipse can draw it: /dev/kgsl-3d0, /dev/mali0, or a /dev/dri/renderD* node on Exynos. */
+    private val adreno = Build.SOC_MANUFACTURER.let { it.equals("QTI", true) || it.equals("Qualcomm", true) } || java.io.File("/dev/kgsl-3d0").exists()
+    private val mali = java.io.File("/dev/mali0").exists()
+    private val xclipse = (128..131).any { java.io.File("/dev/dri/renderD$it").exists() } && (
+        Build.SOC_MANUFACTURER.equals("Samsung", true) ||
+        Build.SOC_MODEL.startsWith("s5e", true) ||
+        Build.SOC_MODEL.contains("exynos", true) ||
+        property("ro.hardware.vulkan").equals("samsung", true)
+    )
+    val gpu = adreno || mali || xclipse
     val kernel: String = android.system.Os.uname().release
     /** Linux 4.19: the runtime puts programs at fixed places with MAP_FIXED_NOREPLACE (4.17), and learns of a dead process by pidfd_open, which Qualcomm's 4.19 has. */
     val kernelGood = kernel.split('.', '-').mapNotNull { it.toIntOrNull() }.let { it.size > 1 && (it[0] > 4 || it[0] == 4 && it[1] >= 19) }
