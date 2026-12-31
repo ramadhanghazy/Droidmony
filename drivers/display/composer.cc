@@ -21,7 +21,10 @@ struct SyncInfo { char name[32]; int status; u32 flags,n,pad; u64 p; }; static s
 // some minutes of use the file numbers ran out.
 // So every fence gets a mark of its own when it is handed out: the signal number of its open file (F_SETSIG), which nothing uses.
 static int mark(u64 seq){ return 33+(int)(seq%30); }
-static bool is_fence(int fd,u64 seq,int*status){ SyncInfo i; memset(&i,0,sizeof i); if(ioctl(fd,_IOWR('>',4,SyncInfo),&i)||fcntl(fd,11)!=mark(seq))return false; *status=i.status; return true; }
+static bool is_fence(int fd,u64 seq,int*status){
+  if(X.xclipse>=0){ if(fcntl(fd,11)!=mark(seq))return false; pollfd p={fd,POLLIN,0}; *status=poll(&p,1,0)>0&&(p.revents&POLLIN)?1:0; return true; }
+  SyncInfo i; memset(&i,0,sizeof i); if(ioctl(fd,_IOWR('>',4,SyncInfo),&i)||fcntl(fd,11)!=mark(seq))return false; *status=i.status; return true;
+}
 static void reap(){ while(gt!=gh){ Given&g=given[gt&255]; int st=0; if(gh-gt<250&&g.at+16>frames)return; if(is_fence(g.fd,g.seq,&st)){ if(!st&&gh-gt<250)return; close(g.fd); } gt++; } }
 static int hand(u64 seq){ reap();
   int fd=seq_fd(seq); if(fd<0)return fd;
@@ -32,9 +35,9 @@ static u64 vsync_last;
 static void put(DMsg&m,const PL&p,int fence,int*fds,int&nf){ DLayer&d=m.l[m.n++]; memset(&d,0,sizeof d); d.ino=p.nb.off; memcpy(d.dst,p.dst,16); memcpy(d.crop,p.crop,16); d.alpha=(float)p.alpha/255; d.fmt=p.nb.fmt; d.flags=p.flags|(p.blend==0||p.nb.fmt==11||p.nb.fmt==3?2:0); d.color=p.color; d.fence=-1; if(fence>=0){ d.fence=nf; fds[nf++]=fence; } }
 static void*show(void*){ pthread_mutex_lock(&M); for(;;){ while(qh==qt)pthread_cond_wait(&CV,&M); Frame f=Qf[qt&15]; pthread_mutex_unlock(&M); DMsg m; memset(&m,0,D_HEAD); m.type=D_SHOW; m.seq=f.seq; int fds[D_MAXL+1],nf=0;
   if(f.n)for(u32 i=0;i<f.n;i++){ put(m,f.l[i],f.fences[i],fds,nf); m.l[m.n-1].over=f.over[i]; } else { PL p; memset(&p,0,sizeof p); p.nb=f.nb; p.dst[2]=SW; p.dst[3]=SH; p.crop[2]=(int)f.nb.w; p.crop[3]=(int)f.nb.h; p.alpha=255; p.flags=2; put(m,p,f.fence,fds,nf); m.l[0].over=f.over[0]; }
-  if(!d_send(X.s,m,D_HEAD+m.n*sizeof(DLayer),fds,nf)){ seq_done(f.seq); pthread_mutex_lock(&M); pthread_cond_broadcast(&CV); pthread_mutex_unlock(&M); } for(int i=0;i<nf;i++)close(fds[i]); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); } return nullptr; }
+  if(!d_send(X.s,m,D_HEAD+m.n*sizeof(DLayer),fds,nf))seq_done(f.seq); for(int i=0;i<nf;i++)close(fds[i]); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); } return nullptr; }
 static void tick(u64 t){ pthread_mutex_lock(&M); vsync_last=now(); auto f=vson?vb:nullptr; auto d=vbd; u32 s=++vseq; pthread_mutex_unlock(&M); if(f)f(s,t,d); }
-static void*answers(void*){ DMsg m; while(d_recv(X.s,m,nullptr)){ if(m.type==D_VSYNC)tick(m.seq); else if(m.type==D_DONE){ seq_done(m.seq); pthread_mutex_lock(&M); pthread_cond_broadcast(&CV); pthread_mutex_unlock(&M); } } LOG(6,"the app is gone"); for(;;){ seq_done(X.submits); pthread_mutex_lock(&M); pthread_cond_broadcast(&CV); pthread_mutex_unlock(&M); usleep(100000); } return nullptr; }
+static void*answers(void*){ DMsg m; while(d_recv(X.s,m,nullptr)){ if(m.type==D_VSYNC)tick(m.seq); else if(m.type==D_DONE)seq_done(m.seq); } LOG(6,"the app is gone"); for(;;){ seq_done(X.submits); usleep(100000); } return nullptr; }
 static void*beat(void*){ for(;;){ usleep(50000); if(now()-vsync_last>200000000ull)tick(now()); } return nullptr; } // nothing on the screen: slowly on
 static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz",SW,SH,HZ); } bool r=started; pthread_mutex_unlock(&M); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u",X.s,X.tl); return r?OK:FAIL; }
 #define DEV if(dev)return BAD
@@ -86,7 +89,6 @@ EXPORT int GetDisplayCompChange(u32 dev,Vec<u32>&ids,Vec<int>&types){ DEV; Guard
 EXPORT int Commit(u32 dev,int&fence){ DEV; fence=-1; pthread_mutex_lock(&M); Frame f={}; f.fence=-1; if(use_layer&&nstack){ for(u32 i=0;i<nstack;i++){ Layer&l=L[stack[i]]; PL&p=f.l[f.n]; if(!l.used)continue; p.nb=l.nb; p.dst[0]=l.dst.x; p.dst[1]=l.dst.y; p.dst[2]=l.dst.w; p.dst[3]=l.dst.h; p.crop[0]=l.crop.x; p.crop[1]=l.crop.y; p.crop[2]=l.crop.w?l.crop.w:(int)l.nb.w; p.crop[3]=l.crop.h?l.crop.h:(int)l.nb.h; p.alpha=l.alpha; p.blend=l.blend; p.flags=(l.type==7)|((u32)l.tr&3)<<2; p.color=l.color; f.over[f.n]=l.over; f.fences[f.n++]=l.fence; l.fence=-1; } if(f.n)f.nb=f.l[0].nb; else { pthread_mutex_unlock(&M); return OK; } }
   else if(use_layer&&shown&&L[shown].used&&L[shown].has){ f.nb=L[shown].nb; f.over[0]=L[shown].over; f.fence=L[shown].fence; L[shown].fence=-1; } else if(hasfb){ f.nb=fb; for(u32 i=1;i<=64;i++)if(L[i].used&&L[i].over>f.over[0])f.over[0]=L[i].over; f.fence=fbfence; fbfence=-1; } else { pthread_mutex_unlock(&M); return OK; }
   while(qh-qt==16)pthread_cond_wait(&CV,&M); f.seq=++X.submits; Qf[qh++&15]=f; if(!frames++)LOG(5,"first frame %{public}ux%{public}u format %{public}u",f.nb.w,f.nb.h,f.nb.fmt); pthread_cond_broadcast(&CV);
-  if(X.xclipse>=0){ timespec ts; clock_gettime(CLOCK_REALTIME,&ts); ts.tv_nsec+=50000000; if(ts.tv_nsec>=1000000000){ ts.tv_sec++; ts.tv_nsec-=1000000000; } while(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)+1<f.seq)if(pthread_cond_timedwait(&CV,&M,&ts)==ETIMEDOUT)break; }
   fence=hand(f.seq); pthread_mutex_unlock(&M); return OK; }
 // the buffer shown before is free once the frame of the latest commit is on the screen
 EXPORT int GetDisplayReleaseFence(u32 dev,Vec<u32>&ids,Vec<int>&fds){ DEV; pthread_mutex_lock(&M); u32 n=0,k[64]; for(u32 i=1;i<=64;i++)if(L[i].used&&L[i].has)k[n++]=i; u64 s=X.submits; ids.resize(n); fds.resize(n); for(u32 i=0;i<n;i++){ ids.b[i]=k[i]; fds.b[i]=hand(s); } pthread_mutex_unlock(&M); return OK; }

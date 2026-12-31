@@ -1,6 +1,6 @@
 // Buffers come from the Android app (those that can be shown) or from the kernel's dma-buf heap;
 // fences are from a KGSL timeline or sync source (Adreno) or from a clock of our own (Mali, kbase.h), real sync files that the GPU and Android understand.
-// On Exynos Xclipse GPUs (xclipse.h), Android exposes no sw_sync or KCPU queue, so composer runs without release fences (-1, signaled immediately).
+// On Exynos Xclipse GPUs (xclipse.h), Android exposes no sw_sync or KCPU queue, so composer hands out eventfd release fences signaled on D_DONE.
 #pragma once
 #include "disp.h"
 #include "kbase.h"
@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -91,13 +92,31 @@ static void source_done(){
     *at=p->next; close(p->fd); free(p);
   }
 }
+// Exynos Xclipse: one private eventfd per frame, duped to callers; write(1) on D_DONE signals all dups permanently (level-triggered).
+static int xclipse_fd(u64 seq){
+  for(auto*p=X.pending;p;p=p->next)if(p->seq==seq)return fcntl(p->fd,F_DUPFD_CLOEXEC,0);
+  int fd=eventfd(0,EFD_CLOEXEC);
+  if(fd<0)return -1;
+  auto*p=(PendingFence*)malloc(sizeof(PendingFence));
+  if(!p){ close(fd); return -1; }
+  *p={seq,fd,X.pending}; X.pending=p;
+  return fcntl(fd,F_DUPFD_CLOEXEC,0);
+}
+static void xclipse_done(){
+  u64 one=1;
+  for(auto**at=&X.pending;*at;){
+    auto*p=*at;
+    if(p->seq>X.done){ at=&p->next; continue; }
+    (void)write(p->fd,&one,8);
+    *at=p->next; close(p->fd); free(p);
+  }
+}
 static int seq_fd(u64 seq){
   if(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq)return -1;
-  if(X.xclipse>=0)return -1;
-  if(X.mali.fd>=0||X.use_source){
+  if(X.xclipse>=0||X.mali.fd>=0||X.use_source){
     Xl.lock();
     int fd=-1;
-    if(seq>X.done)fd=X.mali.fd>=0?kb_fence(X.mali,seq):source_fd(seq);
+    if(seq>X.done)fd=X.xclipse>=0?xclipse_fd(seq):X.mali.fd>=0?kb_fence(X.mali,seq):source_fd(seq);
     Xl.unlock();
     return fd;
   }
@@ -107,6 +126,7 @@ static void seq_done(u64 seq){
   Xl.lock();
   bool on=seq>X.done;
   if(on)__atomic_store_n(&X.done,seq,__ATOMIC_RELEASE);
+  if(on&&X.xclipse>=0)xclipse_done();
   if(on&&X.mali.fd>=0)kb_done(X.mali,seq);
   if(X.use_source)source_done();
   Xl.unlock();
