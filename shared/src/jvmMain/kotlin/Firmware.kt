@@ -328,6 +328,11 @@ object Firmware {
         amend("vendor/etc/audio/audio_policy_config.xml") { sound(String(it)).toByteArray() }
         for (p in was - now) { val o = File(aside, p); val f = way(p) ?: continue; if (there(o)) java.nio.file.Files.move(o.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) else if (there(File(root, p)) && f.path.startsWith(root.path + "/")) f.delete() }
         amend("system/etc/init/resource_schedule_service.cfg") { bare(String(it)).toByteArray() }
+        // Samsung Exynos Xclipse (RADV): disable DDGR's path-atlas fast path (solid-box glitches on RDNA3) and offscreen DMA canvas/snapshot rendering (zeroed buffers on Celia Keyboard & Recents snapshots).
+        if (isXclipse()) {
+            amend("system/lib64/libddgr.z.so") { patchDdgrForXclipse(it) }
+            amend("system/etc/param/graphic.para") { patchGraphicParaForXclipse(String(it)).toByteArray() }
+        }
         // the numbers of the driver hosts: a computer has them in the firmware's file that one of ours covers (a container without its original in the list made then), a phone in the folder adjust() has put aside
         val pc = kind == "pc"; val own = File(if (pc) aside else root, "chip_prod/etc/init${if (pc) "" else ".hw"}/hdf_devhost.cfg"); val theirs = if (own.isFile) drivers(own.readText()) { File(root, if (pc) it else it.replaceFirst("/etc/init/", "/etc/init.hw/")) } else if (pc) before else null
         if (theirs != null) way(hosts)?.takeIf { it.isFile }?.let { f -> val b = hosts(theirs, f.readText(), pc).toByteArray(); put(f, false) { it.write(b) } }
@@ -339,6 +344,44 @@ object Firmware {
         fun sum(f: File): String? { val m = MessageDigest.getInstance("SHA-256"); if (java.nio.file.Files.isSymbolicLink(f.toPath())) m.update(java.nio.file.Files.readSymbolicLink(f.toPath()).toString().toByteArray()) else if (f.isFile) f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val k = i.read(b); if (k < 0) break; m.update(b, 0, k) } } else return null; return m.digest().joinToString("") { "%02x".format(it) } }
         for (p in File(dir, "laid").readLines().filter { it.isNotEmpty() } + altered) { var f = root; if (p.split('/').dropLast(1).any { x -> f = File(f, x); java.nio.file.Files.isSymbolicLink(f.toPath()) }) continue; sum(edited?.let { File(it, p) }?.takeIf { it.isFile } ?: File(root, p))?.let { r[p] = it } }
         File(dir, "recovery").walk().filter { it.isFile && it.name.startsWith("libmsh") }.forEach { f -> sum(f)?.let { r["recovery/" + f.relativeTo(File(dir, "recovery")).path] = it } }; return r }
+    /** True on Samsung Exynos Xclipse phones (DRM render node without KGSL or Mali). */
+    private fun isXclipse(): Boolean =
+        File("/dev/dri/renderD128").exists() && !File("/dev/kgsl-3d0").exists() && !File("/dev/mali0").exists()
+
+    /** Patches DDGR::PathAtlasManager::GetAtlasImage (`tbz w9, #0x9, +0x12fc` -> unconditional branch) so Xclipse RADV skips broken path-atlas packing. */
+    internal fun patchDdgrForXclipse(bytes: ByteArray): ByteArray {
+        val sig = byteArrayOf(
+            0x49, 0x00, 0x40, 0xb9.toByte(),
+            0xff.toByte(), 0x2b, 0x00, 0xf9.toByte(),
+            0xe9.toByte(), 0x17, 0x48, 0x36,
+            0x48, 0x58, 0x40, 0xf9.toByte(),
+        )
+        var found = -1
+        for (i in 0..bytes.size - sig.size step 4) {
+            var ok = true
+            for (j in sig.indices) if (bytes[i + j] != sig[j]) { ok = false; break }
+            if (ok) { if (found >= 0) return bytes; found = i }
+        }
+        if (found < 0) return bytes
+        val out = bytes.copyOf()
+        // Replace `tbz w9, #9, +0x12fc` (0x364817e9) with `b +0x12fc` (0x140000bf)
+        out[found + 8] = 0xbf.toByte(); out[found + 9] = 0x00; out[found + 10] = 0x00; out[found + 11] = 0x14
+        return out
+    }
+
+    /** Appends Xclipse-safe RenderService flags to graphic.para so CanvasDrawingNode (Celia Keyboard) and Recents snapshots use normal GPU targets. */
+    internal fun patchGraphicParaForXclipse(s: String): String {
+        val extra = listOf(
+            "persist.sys.graphic.canvas_drawing_node_render_dma=false",
+            "persist.sys.graphic.canvas_drawing_node_pre_allocate_dma=false",
+            "rosen.snapshotDma.enabled=false",
+        )
+        val missing = extra.filter { it.substringBefore('=') !in s }
+        if (missing.isEmpty()) return s
+        val sep = if (s.endsWith("\n") || s.isEmpty()) "" else "\n"
+        return s + sep + missing.joinToString("\n") + "\n"
+    }
+
     /** The firmware's files that overlay() changes. */
     private val altered = listOf("system/lib/ld-musl-aarch64.so.1", "vendor/etc/audio/audio_policy_config.xml", "system/etc/init/resource_schedule_service.cfg")
 
