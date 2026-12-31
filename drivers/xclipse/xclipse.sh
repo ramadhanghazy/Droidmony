@@ -17,7 +17,9 @@ if [ ! -d "$W/mesa" ]; then rm -rf "$W/mesa.new"; git init -q "$W/mesa.new"; get
 quiet() { L=$W/$1.log; shift; "$@" > "$L" 2>&1 || { grep -E 'error|ERROR|FAILED|undefined' "$L" | head -40; tail -25 "$L"; exit 1; }; }
 PKG=pkg-config; PKGDIR=$W/drm/lib/pkgconfig; . "$R/drivers/mesa/cross.sh"
 sed -i "s/,'-DVK_USE_PLATFORM_OHOS'//g" "$W/cross.ini"
-clang -target aarch64-linux-musl -O2 -fPIC -ffreestanding -c "$R/drivers/mali/libc.c" -o "$W/lib/libc_more.o"; "$W/bin/gnuar" csr "$W/lib/libcxxshim.a" "$W/lib/cxx.o" "$W/lib/libc_more.o"
+clang -target aarch64-linux-musl -O2 -fPIC -ffreestanding -c "$R/drivers/mali/libc.c" -o "$W/lib/libc_more.o"
+"$MCXX" -target aarch64-linux-musl -nostdinc -nostdinc++ -isystem "$CXXDIR" -isystem "$CXXARCH" -isystem "$S/cl" -isystem "$S/include" -mno-outline-atomics -O2 -fPIC -fno-exceptions -fno-rtti -fvisibility=hidden -std=c++20 -Wno-everything -D_GNU_SOURCE -c "$H/cxx_aco.cc" -o "$W/lib/cxx_aco.o"
+"$W/bin/gnuar" csr "$W/lib/libcxxshim.a" "$W/lib/cxx.o" "$W/lib/libc_more.o" "$W/lib/cxx_aco.o"
 # libdrm with radv-xclipse's two patches for Samsung's sgpu kernel driver (MMR cache + handle table)
 if [ ! -f "$PKGDIR/libdrm_amdgpu.pc" ]; then rm -rf "$W/libdrm" "$W/drmout"; git clone -q --depth 1 -b $DRM https://gitlab.freedesktop.org/mesa/libdrm.git "$W/libdrm"
   for p in libdrm-xclipse-mmr-cache.patch libdrm-xclipse-handle-table.patch; do patch -s -p1 -d "$W/libdrm" < "$W/mesa/subprojects/packagefiles/$p"; done
