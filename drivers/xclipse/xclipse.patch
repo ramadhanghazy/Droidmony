@@ -1,3 +1,18 @@
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -418,6 +418,12 @@ radv_use_dcc_for_image_early(struct radv_device *device, struct radv_image *imag
+ static bool
+ radv_device_coherent_memory_enabled(const struct radv_physical_device *pdev)
+ {
++#ifdef MSH_OHOS
++   /* HarmonyOS' libvma.z.so loops vmaFreeEmptyBlock over all memoryTypeCount
++    * without null-checking m_pBlockVectors[i], which VMA leaves NULL for
++    * VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD types. */
++   return false;
++#endif
+    return pdev->info.has_l2_uncached &&
+           (!pdev->info.has_out_of_order_uncached_l2 || pdev->drirc.features.device_coherent_memory);
+ }
 --- a/src/amd/vulkan/radv_xclipse_memstat.c
 +++ b/src/amd/vulkan/radv_xclipse_memstat.c
 @@ -77,10 +77,15 @@ memstat_thread(void *unused)

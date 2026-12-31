@@ -72,7 +72,9 @@ jobs:
         continue-on-error: true # the account's storage for these can be full; that says nothing about the build
         with:
           name: apk
-          path: build/droidmony.apk
+          path: |
+            build/droidmony.apk
+            build/vulkan.radv.so
           retention-days: 3
           if-no-files-found: error
       - name: Hand it to the job that signs
