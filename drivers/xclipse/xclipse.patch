@@ -1,0 +1,19 @@
+--- a/src/amd/vulkan/radv_xclipse_memstat.c
++++ b/src/amd/vulkan/radv_xclipse_memstat.c
+@@ -77,10 +77,15 @@ memstat_thread(void *unused)
+       FILE *f = fopen(memstat_path, "a");
+       if (!f)
+          continue;
++#if defined(__GLIBC__) || defined(__ANDROID__)
+       const struct mallinfo mi = mallinfo();
++      const double m_live = (size_t)mi.uordblks / 1048576.0, m_free = (size_t)mi.fordblks / 1048576.0;
++#else
++      const double m_live = 0.0, m_free = 0.0;
++#endif
+       fprintf(f, "== pid %d t %" PRId64 " s: GPU %.1f MB, app %.1f, driver %.1f; malloc live %.1f free %.1f\n", getpid(),
+               os_time_get_nano() / 1000000000, total / 1048576.0, app / 1048576.0, (total - app) / 1048576.0,
+-              (size_t)mi.uordblks / 1048576.0, (size_t)mi.fordblks / 1048576.0);
++              m_live, m_free);
+       for (unsigned i = 1; i < MEMSTAT_SLOTS && copy[i].bytes; i++) {
+          fprintf(f, "%9.2f MB peak %9.2f n %5u %s%s %s", copy[i].bytes / 1048576.0, copy[i].peak / 1048576.0,
+                  copy[i].count, copy[i].flags & RADEON_FLAG_NO_CPU_ACCESS ? "gpu" : "cpu",
