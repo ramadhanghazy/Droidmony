@@ -17,13 +17,16 @@ struct MetaMap { Meta*m=nullptr; volatile Meta*at=nullptr; explicit MetaMap(cons
   void keep(){ if(!m)return; u32 t=(m->turn|1)+2; at->turn=t; __sync_synchronize(); words((u32*)at+1,(u32*)m+1,sizeof(Meta)-4); __sync_synchronize(); at->turn=t+1; __sync_synchronize(); }
   ~MetaMap(){ free(m); if(at)munmap((void*)at,META); metal.unlock(); } };
 static u32 bpp(u32 f){ switch(f){ case 0:case 40:return 1; case 3:case 4:case 5:case 6:case 7:case 8:case 9:case 10:case 14:case 15:case 16:case 17:case 18:case 21:case 30:case 31:case 32:case 33:case 41:return 2; case 13:return 3; case 39:return 8; } return 4; }
+static bool xclipse_gpu(){ static int k=-1; if(k<0)k=xc_present()?1:0; return k!=0; }
 // Format 38 is plain bytes, as long as "wide": pictures compressed for the GPU (ASTC: animated wallpapers, icons) come as one row of millions of them.
 static bool layout(const AllocInfo&a,u32*stride,u64*size){ if(!a.w||!a.h||(a.format!=38&&(a.w>65536||a.h>65536)))return false; u32 h=(a.h+1)&~1u; switch(a.format){
   case 24:case 25:case 28:case 29: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*3/2; break; case 35:case 36: *stride=(a.w*2+255)&~255u; *size=(u64)*stride*h*3/2; break;
   case 22:case 23:case 26:case 27: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*2; break; case 38: *stride=a.w; *size=(u64)a.w*a.h; break;
-  default:
-    *stride=d_plain(a.usage)?d_tight(a.w*bpp(a.format),bpp(a.format)):d_row(a.w*bpp(a.format),bpp(a.format));
-    *size=(u64)*stride*a.h; } if(a.expected>*size)*size=a.expected; return *size<(1ull<<31); }
+  default: {
+    u32 b=bpp(a.format);
+    // RADV on GFX9..GFX11 (Xclipse 940) requires linear rowPitch to be a multiple of 256 bytes (ac_surface_get_pitch_align).
+    *stride=d_plain(a.usage)?(xclipse_gpu()?(a.w*b+255)&~255u:d_tight(a.w*b,b)):d_row(a.w*b,b);
+    *size=(u64)*stride*a.h; } } if(a.expected>*size)*size=a.expected; return *size<(1ull<<31); }
 struct Buffers {
   virtual ~Buffers(){}
   virtual int32_t AllocMem(const AllocInfo&a,BufferHandle*&out)const{ out=nullptr; u32 st; u64 sz; if(!layout(a,&st,&sz))return BAD; int fd=screen_alloc(a.w,a.h,a.format,a.usage,st,sz); if(fd<0)fd=plain_alloc(((sz+4095)&~4095ull)+META); if(fd<0){ HiLogPrint(3,6,0xD001400,"mshbuf","%{public}ux%{public}u format %{public}u: %{public}d",a.w,a.h,a.format,errno); return -6; }
