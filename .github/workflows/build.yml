@@ -75,6 +75,7 @@ jobs:
           path: |
             build/droidmony.apk
             build/vulkan.radv.so
+            build/vendor/lib64/libdisplay_composer_vdi_impl.z.so
           retention-days: 3
           if-no-files-found: error
       - name: Hand it to the job that signs
